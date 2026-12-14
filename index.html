@@ -12,7 +12,7 @@ try { if (localStorage.getItem("theme") === "dark") d.dataset.theme = "dark"; } 
 try { if (!matchMedia("(prefers-reduced-motion: reduce)").matches) d.dataset.intro = "on"; } catch (e) {}
 setTimeout(function () { var e = document.getElementById("intro"); if (e) e.remove(); }, 6000);
 </script>
-<link rel="stylesheet" href="style.v2.css">
+<link rel="stylesheet" href="style.v3.css">
 </head>
 <body>
 <div class="intro" id="intro" aria-hidden="true"><div class="intro-stage" id="intro-stage"><p class="intro-word" id="intro-word"></p></div></div>
@@ -27,6 +27,7 @@ setTimeout(function () { var e = document.getElementById("intro"); if (e) e.remo
     </ul>
   </nav>
   <div class="tools">
+    <button type="button" id="pause" data-agent-target="pause" aria-label="Mettre le mouvement en pause">Pause</button>
     <button type="button" id="lang" data-agent-target="langue" aria-label="Changer de langue">EN</button>
     <button type="button" id="theme" data-agent-target="theme" data-i18n="theme.dark" aria-label="Changer de thème">Sombre</button>
   </div>
@@ -147,6 +148,6 @@ setTimeout(function () { var e = document.getElementById("intro"); if (e) e.remo
   <p class="signature" id="signature" data-agent-target="signature">Hamdaane Chitou</p>
 </footer>
 
-<script type="module" src="main.v2.js"></script>
+<script type="module" src="main.v3.js"></script>
 </body>
 </html>

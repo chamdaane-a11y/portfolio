@@ -50,8 +50,8 @@ const EN = {
 };
 
 const UI = {
-  fr: { langBtn: "EN", langLabel: "Switch to English", themeDark: "Sombre", themeLight: "Clair", themeLabel: "Changer de thème" },
-  en: { langBtn: "FR", langLabel: "Passer en français", themeDark: "Dark", themeLight: "Light", themeLabel: "Change theme" }
+  fr: { langBtn: "EN", langLabel: "Switch to English", themeDark: "Sombre", themeLight: "Clair", themeLabel: "Changer de thème", pause: "Pause", resume: "Reprendre", pauseLabel: "Mettre le mouvement en pause", resumeLabel: "Reprendre le mouvement" },
+  en: { langBtn: "FR", langLabel: "Passer en français", themeDark: "Dark", themeLight: "Light", themeLabel: "Change theme", pause: "Pause", resume: "Resume", pauseLabel: "Pause motion", resumeLabel: "Resume motion" }
 };
 
 const root = document.documentElement;
@@ -77,6 +77,8 @@ function applyLang(next) {
   langBtn.textContent = UI[next].langBtn;
   langBtn.setAttribute("aria-label", UI[next].langLabel);
   applyTheme(theme);
+  renderPause();
+  buildTitles();
   fitSignature();
 }
 
@@ -87,42 +89,249 @@ function applyTheme(next) {
   themeBtn.setAttribute("aria-label", UI[lang].themeLabel);
 }
 
+// Footer élastique. Valeurs : fiche comp-footer-textpressure-reactbits (lue le 13 déc.). Code réécrit, rien copié (licence non lue).
+// Lecture de la fiche, non copiée : « position / écart » de l'onde au repos est lu ici comme position de la lettre dans le mot (0 à 1), une crête sur le mot.
 const signature = document.getElementById("signature");
 const foot = signature.parentElement;
+const pauseBtn = document.getElementById("pause");
+const reduceQuery = matchMedia("(prefers-reduced-motion: reduce)");
 let lastWidth = 0;
+let paused = false;
 
-const SIZES = [240, 72, 36, 24, 16, 12];
-const STRETCH_MIN = 25;
-const STRETCH_MAX = 151;
+const RADIUS = 0.5;
+const LAG_MS = 1000 * 0.5 * 0.5;
+const IDLE_TAU_MS = 320;
+const IDLE_PERIOD_S = 3.2;
+const RIPPLE_S = 1.3;
+const RIPPLE_SPEED = 1.25;
+const RIPPLE_MAX = 6;
+const SLEEP_AFTER = 60;
+const REST = '"wght" 100, "wdth" 25';
 
-function widthAt(size, stretch) {
-  signature.style.fontSize = size + "px";
-  signature.style.fontStretch = stretch + "%";
-  return signature.getBoundingClientRect().width;
+const signatureText = signature.textContent.trim();
+signature.textContent = "";
+const srText = document.createElement("span");
+srText.className = "sr";
+srText.textContent = signatureText;
+signature.appendChild(srText);
+const chars = [...signatureText].map((c) => {
+  const s = document.createElement("span");
+  s.className = "sig-ch";
+  s.setAttribute("aria-hidden", "true");
+  s.textContent = c === " " ? " " : c;
+  signature.appendChild(s);
+  return s;
+});
+
+const pointer = { x: 0, y: 0, sx: 0, sy: 0, seen: false };
+let ripples = [];
+let idleMix = 0;
+let clock = 0;
+let lastT = 0;
+let raf = 0;
+let still = 0;
+let lastKey = "";
+let visible = true;
+
+const clamp01 = (v) => Math.min(1, Math.max(0, v));
+const idleOn = () => !paused && !reduceQuery.matches;
+
+function wake() {
+  if (raf || !visible) return;
+  lastT = 0;
+  still = 0;
+  raf = requestAnimationFrame(frame);
+}
+
+function feedPointer(x, y) {
+  if (!pointer.seen) { pointer.sx = x; pointer.sy = y; }
+  pointer.x = x;
+  pointer.y = y;
+  pointer.seen = true;
+  wake();
+}
+
+function frame(t) {
+  raf = 0;
+  if (!visible) return;
+  const dt = lastT ? Math.min(t - lastT, 64) : 16;
+  lastT = t;
+  clock += dt / 1000;
+
+  const k = 1 - Math.exp(-dt / LAG_MS);
+  pointer.sx += (pointer.x - pointer.sx) * k;
+  pointer.sy += (pointer.y - pointer.sy) * k;
+  const wantIdle = idleOn() && !pointer.seen ? 1 : 0;
+  idleMix += (wantIdle - idleMix) * (1 - Math.exp(-dt / IDLE_TAU_MS));
+  ripples = ripples.filter((r) => (t - r.t0) / 1000 < RIPPLE_S);
+
+  const rects = chars.map((c) => c.getBoundingClientRect());
+  const W = signature.getBoundingClientRect().width;
+  const band = Math.max(W * 0.14, 32);
+  const n = chars.length;
+  const settings = rects.map((r, i) => {
+    const cx = r.left + r.width / 2;
+    const cy = r.top + r.height / 2;
+    let p = 0;
+    if (pointer.seen) p = clamp01(1 - Math.hypot(pointer.sx - cx, pointer.sy - cy) / (W * RADIUS));
+    if (idleMix > 0.001) {
+      const pos = n > 1 ? i / (n - 1) : 0;
+      const crest = 0.5 + 0.5 * Math.cos(2 * Math.PI * (pos - clock / IDLE_PERIOD_S));
+      p = Math.max(p, idleMix * crest * crest);
+    }
+    for (const rp of ripples) {
+      const age = (t - rp.t0) / 1000;
+      const d = Math.hypot(rp.x - cx, rp.y - cy);
+      const inten = clamp01(1 - Math.abs(d - W * RIPPLE_SPEED * age) / band) * (1 - age / RIPPLE_S);
+      p = Math.max(p, inten);
+    }
+    const wdth = Math.min(151, Math.max(25, Math.floor(5 + 200 * p)));
+    const wght = Math.floor(100 + 900 * p);
+    return '"wght" ' + wght + ', "wdth" ' + wdth;
+  });
+  chars.forEach((c, i) => { c.style.fontVariationSettings = settings[i]; });
+
+  const key = settings.join("|");
+  still = key === lastKey ? still + 1 : 0;
+  lastKey = key;
+  if (still > SLEEP_AFTER && !ripples.length) return;
+  raf = requestAnimationFrame(frame);
+}
+
+function naturalWidth() {
+  return chars.reduce((w, c) => w + c.getBoundingClientRect().width, 0);
 }
 
 function fitSignature() {
   const style = getComputedStyle(foot);
   const available = foot.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
   if (!available) return;
-  signature.style.display = "inline-block";
-  let size = SIZES[SIZES.length - 1];
-  for (const s of SIZES) {
-    if (widthAt(s, STRETCH_MIN) <= available) { size = s; break; }
-  }
-  let low = STRETCH_MIN;
-  let high = STRETCH_MAX;
-  if (widthAt(size, high) <= available) {
-    low = high;
-  } else {
-    for (let i = 0; i < 14; i++) {
-      const mid = (low + high) / 2;
-      if (widthAt(size, mid) <= available) low = mid; else high = mid;
-    }
-  }
-  widthAt(size, low);
+  chars.forEach((c) => { c.style.fontVariationSettings = REST; });
+  // Le corps est réglé par les paliers CSS de `.signature`, pas ici.
   lastWidth = foot.clientWidth;
+  lastKey = "";
+  wake();
 }
+
+function renderPause() {
+  pauseBtn.hidden = reduceQuery.matches;
+  pauseBtn.textContent = paused ? UI[lang].resume : UI[lang].pause;
+  pauseBtn.setAttribute("aria-label", paused ? UI[lang].resumeLabel : UI[lang].pauseLabel);
+}
+
+pauseBtn.addEventListener("click", () => { paused = !paused; renderPause(); wake(); });
+reduceQuery.addEventListener("change", () => { renderPause(); wake(); });
+
+window.addEventListener("pointermove", (e) => feedPointer(e.clientX, e.clientY));
+window.addEventListener("pointerdown", (e) => {
+  feedPointer(e.clientX, e.clientY);
+  if (reduceQuery.matches) return;
+  ripples.push({ x: e.clientX, y: e.clientY, t0: performance.now() });
+  if (ripples.length > RIPPLE_MAX) ripples.shift();
+});
+const unsee = () => { pointer.seen = false; wake(); };
+window.addEventListener("pointercancel", unsee);
+window.addEventListener("pointerup", (e) => { if (e.pointerType === "touch") unsee(); });
+document.documentElement.addEventListener("pointerleave", unsee);
+window.addEventListener("scroll", wake, { capture: true, passive: true });
+new IntersectionObserver((entries) => {
+  visible = entries[entries.length - 1].isIntersecting;
+  if (visible) wake();
+}).observe(signature);
+
+// Onde sur les titres (SPEC : « même onde sur les titres »). Formule de la fiche footer (pression selon la distance au pointeur, retard 250 ms, rayon 0,5 × largeur du titre).
+// Adaptation : le repos reste l'aspect actuel du titre (poids et largeur lus dans le CSS) ; la pression monte vers wght 1000 et wdth 151. Pas d'onde au repos.
+const titleEls = [...document.querySelectorAll(".hero h1, .band h2")];
+let titles = [];
+const tp = { x: 0, y: 0, sx: 0, sy: 0, seen: false };
+let tRaf = 0;
+let tLast = 0;
+let tStill = 0;
+
+function splitTitle(h) {
+  const old = h.querySelector(":scope > .sr");
+  const text = (old ? old.textContent : h.textContent).trim();
+  const cs = getComputedStyle(h);
+  const rest = { w: parseFloat(cs.fontWeight) || 400, d: parseFloat(cs.fontStretch) || 100 };
+  const restSet = '"wght" ' + rest.w + ', "wdth" ' + rest.d;
+  h.textContent = "";
+  const sr = document.createElement("span");
+  sr.className = "sr";
+  sr.textContent = text;
+  h.appendChild(sr);
+  const spans = [];
+  const words = text.split(" ");
+  words.forEach((word, wi) => {
+    const w = document.createElement("span");
+    w.className = "tw";
+    w.setAttribute("aria-hidden", "true");
+    for (const c of word) {
+      const s = document.createElement("span");
+      s.className = "tl";
+      s.textContent = c;
+      s.style.fontVariationSettings = restSet;
+      w.appendChild(s);
+      spans.push(s);
+    }
+    h.appendChild(w);
+    if (wi < words.length - 1) h.appendChild(document.createTextNode(" "));
+  });
+  return { el: h, spans, rest, restSet, last: spans.map(() => restSet), active: false };
+}
+
+function buildTitles() {
+  titles = titleEls.map(splitTitle);
+  tWake();
+}
+
+function tWake() {
+  if (tRaf) return;
+  tLast = 0;
+  tStill = 0;
+  tRaf = requestAnimationFrame(tFrame);
+}
+
+function tFrame(t) {
+  tRaf = 0;
+  const dt = tLast ? Math.min(t - tLast, 64) : 16;
+  tLast = t;
+  const k = 1 - Math.exp(-dt / LAG_MS);
+  tp.sx += (tp.x - tp.sx) * k;
+  tp.sy += (tp.y - tp.sy) * k;
+  let changed = false;
+  for (const T of titles) {
+    const r = T.el.getBoundingClientRect();
+    const reach = r.width * RADIUS;
+    const near = tp.seen && tp.sx > r.left - reach && tp.sx < r.right + reach && tp.sy > r.top - reach && tp.sy < r.bottom + reach;
+    if (!near && !T.active) continue;
+    const rects = T.spans.map((s) => s.getBoundingClientRect());
+    let titleChanged = false;
+    rects.forEach((rc, i) => {
+      let p = 0;
+      if (near) p = clamp01(1 - Math.hypot(tp.sx - (rc.left + rc.width / 2), tp.sy - (rc.top + rc.height / 2)) / reach);
+      const v = '"wght" ' + Math.floor(T.rest.w + (1000 - T.rest.w) * p) + ', "wdth" ' + Math.floor(T.rest.d + (151 - T.rest.d) * p);
+      if (v !== T.last[i]) { T.spans[i].style.fontVariationSettings = v; T.last[i] = v; titleChanged = true; }
+    });
+    T.active = near || titleChanged;
+    if (titleChanged) changed = true;
+  }
+  tStill = changed ? 0 : tStill + 1;
+  if (tStill > SLEEP_AFTER) return;
+  tRaf = requestAnimationFrame(tFrame);
+}
+
+window.addEventListener("pointermove", (e) => {
+  if (!tp.seen) { tp.sx = e.clientX; tp.sy = e.clientY; }
+  tp.x = e.clientX;
+  tp.y = e.clientY;
+  tp.seen = true;
+  tWake();
+});
+const tUnsee = () => { tp.seen = false; tWake(); };
+window.addEventListener("pointercancel", tUnsee);
+window.addEventListener("pointerup", (e) => { if (e.pointerType === "touch") tUnsee(); });
+document.documentElement.addEventListener("pointerleave", tUnsee);
+window.addEventListener("scroll", tWake, { capture: true, passive: true });
 
 langBtn.addEventListener("click", () => {
   const next = lang === "fr" ? "en" : "fr";

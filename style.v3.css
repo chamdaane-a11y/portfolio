@@ -119,11 +119,24 @@ blockquote { margin-top: 64px; max-width: 960px; font-size: 36px; line-height: 1
 
 .foot { padding-top: 64px; padding-bottom: 32px; border-top: 1px solid var(--muted); overflow: hidden; }
 .signature {
-  font-size: 72px;
-  font-weight: 700;
+  display: flex;
+  justify-content: space-between;
+  font-size: 36px;
   line-height: 1;
   white-space: nowrap;
 }
+/* Paliers : corps de TYPE (SPEC). Mesuré le 14 déc. (mesure-footer-navigateur.mjs) : sous le pointeur ou à la crête de l'onde, la somme des lettres vaut environ 8,3 fois le corps ;
+   chaque palier commence quand la largeur disponible (fenêtre moins deux marges) atteint 8,4 fois son corps. */
+@media (min-width: 436px) { .signature { font-size: 48px; } }
+@media (min-width: 640px) { .signature { font-size: 72px; } }
+@media (min-width: 870px) { .signature { font-size: 96px; } }
+@media (min-width: 1274px) { .signature { font-size: 144px; } }
+@media (min-width: 1576px) { .signature { font-size: 180px; } }
+@media (min-width: 2080px) { .signature { font-size: 240px; } }
+.sig-ch { flex: none; display: inline-block; font-variation-settings: "wght" 100, "wdth" 25; }
+.tw { display: inline-block; white-space: nowrap; }
+.tl { display: inline-block; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .intro { display: none; }
 :root[data-intro="on"] .intro {
